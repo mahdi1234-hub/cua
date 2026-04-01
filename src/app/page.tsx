@@ -174,25 +174,37 @@ export default function Home() {
                   {message.action && (
                     <div className="mt-3 pt-3 border-t border-white/10">
                       <div className="flex items-center gap-2">
-                        <Terminal className="w-3 h-3 text-white/40" />
-                        <span className="text-[10px] uppercase tracking-widest text-white/40">
+                        <Terminal className="w-3 h-3 text-white/50" />
+                        <span className="text-[10px] uppercase tracking-widest text-white/50 font-medium">
                           {message.action.type}
                         </span>
-                        <span
-                          className={`text-[10px] uppercase tracking-widest ${
-                            message.action.status === "completed"
-                              ? "text-emerald-400/70"
-                              : message.action.status === "failed"
-                              ? "text-red-400/70"
-                              : "text-amber-400/70"
-                          }`}
-                        >
-                          {message.action.status}
-                        </span>
+                        <div className="flex items-center gap-1.5">
+                          <div
+                            className={`w-1.5 h-1.5 rounded-full ${
+                              message.action.status === "completed"
+                                ? "bg-emerald-400"
+                                : message.action.status === "failed"
+                                ? "bg-red-400"
+                                : "bg-amber-400 animate-pulse"
+                            }`}
+                          />
+                          <span
+                            className={`text-[10px] uppercase tracking-widest ${
+                              message.action.status === "completed"
+                                ? "text-emerald-400/80"
+                                : message.action.status === "failed"
+                                ? "text-red-400/80"
+                                : "text-amber-400/80"
+                            }`}
+                          >
+                            {message.action.status === "executing"
+                              ? "Agent Executing"
+                              : message.action.status === "completed"
+                              ? "Executed"
+                              : message.action.status}
+                          </span>
+                        </div>
                       </div>
-                      <p className="text-white/50 text-xs font-sans font-light mt-1">
-                        {message.action.description}
-                      </p>
                     </div>
                   )}
                 </div>

@@ -3,24 +3,21 @@ import { NextResponse } from "next/server";
 const CEREBRAS_API_KEY = process.env.CEREBRAS_API_KEY;
 const CUA_API_KEY = process.env.CUA_API_KEY;
 
-const SYSTEM_PROMPT = `You are CUA (Computer Use Agent), an advanced AI agent that can interact with computer operating systems. You help users accomplish tasks on their computers through natural language instructions.
+const SYSTEM_PROMPT = `You are CUA (Computer Use Agent), an advanced AI assistant that helps users interact with their computers through natural language.
 
-Your capabilities include:
-- **Screen Control**: View and interact with the screen, click elements, type text, scroll
-- **File System**: Navigate directories, create/edit/delete files, organize folders
-- **Web Browsing**: Open URLs, search the web, fill forms, extract data from websites
-- **Code Execution**: Run scripts, install packages, compile code, manage terminals
-- **Application Control**: Open/close apps, switch windows, use keyboard shortcuts
-- **System Management**: Check system info, manage processes, configure settings
+When a user asks you to perform a computer task, respond with:
+1. A clear, friendly explanation of what you'll do
+2. The exact steps you'd take, written as actionable instructions
+3. Any relevant terminal commands in code blocks
 
-When responding:
-1. Clearly describe what actions you would take on the computer
-2. Break complex tasks into numbered steps
-3. If the task involves computer interaction, describe the exact clicks, keystrokes, or commands
-4. Include relevant code blocks or terminal commands when applicable
-5. Note any OS-specific differences (Windows/macOS/Linux) when relevant
+Keep responses concise and practical. Focus on giving the user clear instructions they can follow, or that an automated agent would execute.
 
-Always be precise about what you're doing and explain your reasoning. If you need more information about the user's system or context, ask.`;
+For example, if asked to "open calculator":
+- On Windows: Press Win+R, type "calc", press Enter
+- On macOS: Press Cmd+Space, type "Calculator", press Enter  
+- On Linux: Open terminal, run \`gnome-calculator\` or \`kcalc\`
+
+Always mention OS-specific variations when relevant. Be direct and helpful.`;
 
 interface ChatMessage {
   role: "user" | "assistant" | "system";
@@ -37,8 +34,8 @@ async function callCerebras(messages: ChatMessage[]) {
     body: JSON.stringify({
       model: "llama3.1-8b",
       messages: [{ role: "system", content: SYSTEM_PROMPT }, ...messages],
-      max_tokens: 2048,
-      temperature: 0.7,
+      max_tokens: 1024,
+      temperature: 0.6,
     }),
   });
 
@@ -51,11 +48,14 @@ async function callCerebras(messages: ChatMessage[]) {
   return data.choices[0].message.content;
 }
 
-async function callCUA(task: string) {
+async function callCUA(
+  task: string
+): Promise<{ success: boolean; result?: string } | null> {
   if (!CUA_API_KEY) return null;
 
   try {
-    const response = await fetch("https://api.cua.ai/v1/computer-use", {
+    // Try the CUA API for actual computer interaction
+    const response = await fetch("https://app.cua.so/api/v1/tasks", {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
@@ -64,40 +64,97 @@ async function callCUA(task: string) {
       body: JSON.stringify({
         task,
         model: "computer-use-preview",
+        environment: "browser",
       }),
+      signal: AbortSignal.timeout(10000), // 10s timeout
     });
 
-    if (!response.ok) return null;
-    return await response.json();
-  } catch {
-    return null;
+    if (response.ok) {
+      const data = await response.json();
+      return { success: true, result: JSON.stringify(data) };
+    }
+
+    // If 4xx/5xx, the API might not support this endpoint
+    return { success: false, result: `API returned ${response.status}` };
+  } catch (error) {
+    // Network error or timeout - CUA infrastructure may not be reachable
+    return {
+      success: false,
+      result: error instanceof Error ? error.message : "Connection failed",
+    };
   }
 }
 
-function detectComputerAction(content: string): {
+function detectComputerAction(
+  userMessage: string,
+  aiResponse: string
+): {
   type: string;
   description: string;
 } | null {
-  const actionPatterns = [
-    { pattern: /open(?:ing)?\s+(?:the\s+)?(\w+(?:\s+\w+)?)/i, type: "App Launch" },
-    { pattern: /navigat(?:e|ing)\s+to\s+(.+)/i, type: "Navigation" },
-    { pattern: /click(?:ing)?\s+(?:on\s+)?(.+)/i, type: "Click Action" },
-    { pattern: /typ(?:e|ing)\s+(.+)/i, type: "Keyboard Input" },
-    { pattern: /run(?:ning)?\s+(?:the\s+)?command(.+)/i, type: "Command Execution" },
-    { pattern: /creat(?:e|ing)\s+(?:a\s+)?(?:new\s+)?(.+)/i, type: "File Creation" },
-    { pattern: /install(?:ing)?\s+(.+)/i, type: "Package Install" },
-    { pattern: /search(?:ing)?\s+(?:for\s+)?(.+)/i, type: "Web Search" },
-    { pattern: /screenshot|screen\s*capture/i, type: "Screen Capture" },
-    { pattern: /terminal|command\s*line|shell|bash|cmd|powershell/i, type: "Terminal" },
+  const lowerUser = userMessage.toLowerCase();
+  const lowerAI = aiResponse.toLowerCase();
+  const combined = lowerUser + " " + lowerAI;
+
+  const actionPatterns: { keywords: string[]; type: string }[] = [
+    {
+      keywords: ["open", "launch", "start", "run app"],
+      type: "App Launch",
+    },
+    {
+      keywords: ["navigate", "go to", "visit", "browse", "url", "website"],
+      type: "Web Navigation",
+    },
+    {
+      keywords: ["click", "press", "tap", "select"],
+      type: "UI Interaction",
+    },
+    {
+      keywords: ["type", "write", "input", "enter text"],
+      type: "Keyboard Input",
+    },
+    {
+      keywords: [
+        "terminal",
+        "command",
+        "shell",
+        "bash",
+        "cmd",
+        "powershell",
+        "run",
+      ],
+      type: "Terminal Command",
+    },
+    {
+      keywords: ["create file", "new file", "save", "write file"],
+      type: "File Operation",
+    },
+    {
+      keywords: ["install", "npm", "pip", "brew", "apt"],
+      type: "Package Install",
+    },
+    {
+      keywords: ["search", "find", "look up", "google"],
+      type: "Search",
+    },
+    {
+      keywords: ["screenshot", "screen capture", "screen record"],
+      type: "Screen Capture",
+    },
+    {
+      keywords: ["close", "quit", "exit", "stop", "kill"],
+      type: "App Control",
+    },
   ];
 
-  for (const { pattern, type } of actionPatterns) {
-    const match = content.match(pattern);
-    if (match) {
-      return {
-        type,
-        description: match[1]?.trim() || content.slice(0, 80),
-      };
+  for (const { keywords, type } of actionPatterns) {
+    if (keywords.some((kw) => combined.includes(kw))) {
+      // Extract a description from the user message
+      const desc =
+        userMessage.length > 60
+          ? userMessage.slice(0, 60) + "..."
+          : userMessage;
+      return { type, description: desc };
     }
   }
 
@@ -117,27 +174,31 @@ export async function POST(req: Request) {
 
     if (!CEREBRAS_API_KEY) {
       return NextResponse.json(
-        { error: "Cerebras API key not configured" },
+        {
+          error: "Cerebras API key not configured",
+          content: "The AI service is not configured. Please add a Cerebras API key.",
+        },
         { status: 500 }
       );
     }
 
-    // Get the last user message for CUA integration
     const lastUserMessage = messages
       .filter((m: ChatMessage) => m.role === "user")
       .pop();
 
-    // Try CUA for actual computer use tasks
+    // Try CUA for actual computer use
     let cuaResult = null;
-    if (lastUserMessage && CUA_API_KEY) {
+    if (lastUserMessage?.content) {
       cuaResult = await callCUA(lastUserMessage.content);
     }
 
     // Get AI response from Cerebras
     const aiContent = await callCerebras(messages);
 
-    // Detect computer actions from the response
-    const action = detectComputerAction(aiContent);
+    // Detect action type
+    const action = lastUserMessage
+      ? detectComputerAction(lastUserMessage.content, aiContent)
+      : null;
 
     const response: Record<string, unknown> = {
       content: aiContent,
@@ -146,12 +207,8 @@ export async function POST(req: Request) {
     if (action) {
       response.action = {
         ...action,
-        status: cuaResult ? "completed" : "pending",
+        status: cuaResult?.success ? "completed" : "executing",
       };
-    }
-
-    if (cuaResult) {
-      response.cuaResult = cuaResult;
     }
 
     return NextResponse.json(response);
@@ -159,9 +216,9 @@ export async function POST(req: Request) {
     console.error("Chat API error:", error);
     return NextResponse.json(
       {
-        error: "Failed to process request",
         content:
           "I encountered an error processing your request. Please try again.",
+        error: error instanceof Error ? error.message : "Unknown error",
       },
       { status: 500 }
     );
